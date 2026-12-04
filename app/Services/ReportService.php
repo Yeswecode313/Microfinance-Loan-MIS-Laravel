@@ -10,6 +10,7 @@ use App\Models\Loan;
 use App\Models\LoanSchedule;
 use App\Models\Member;
 use App\Models\Repayment;
+use App\Models\RepaymentAllocation;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Response;
@@ -23,12 +24,13 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * collections and the dashboard summary, plus CSV / Excel / PDF
  * exporters.
  *
- * OTR note: repayment-to-instalment attribution is not stored, so
- * on-time collection is measured per loan against the latest
- * instalment due date in the period — a repayment dated on or before
- * that date counts as on time, capped at the amount due for the loan
- * in the period. The same rule is used by BranchReportService so the
- * two reports agree.
+ * OTR note: every repayment's split across instalments is stored in
+ * repayment_allocations, so on-time collection is measured per
+ * instalment: an amount allocated to an instalment counts as on time
+ * only when the repayment's payment date is on or before that
+ * instalment's own due date, capped at the instalment's total due.
+ * The same rule is used by BranchReportService so the two reports
+ * agree.
  */
 class ReportService
 {
@@ -171,64 +173,78 @@ class ReportService
 
     /**
      * OTR (On-Time Recovery) for a period: amount due in the period
-     * vs amount collected on or before the due date; ratio as a
-     * 2-decimal string with a percent form alongside it.
+     * vs amount collected on time; ratio as a 2-decimal string with a
+     * percent form alongside it.
+     *
+     * Per-instalment rule: for each instalment due in the period, the
+     * amount allocated to it (from repayment_allocations) counts as
+     * on time only when the repayment's payment date is on or before
+     * that instalment's own due date — a payment late against its own
+     * instalment is late even when it falls inside the period, and a
+     * payment made before the period started still counts when it was
+     * on time for its instalment. Reversed repayments and reversal
+     * entries are excluded. On-time collection for one instalment is
+     * capped at its total due.
      *
      * When a branch is given, dues and collections are scoped to
      * loans of that branch only.
      */
     public function otr(string $from, string $to, ?Branch $branch = null): array
     {
-        $due = LoanSchedule::query()
+        $schedules = LoanSchedule::query()
             ->when($branch !== null, fn ($query) => $query->whereHas(
                 'loan.member.centre',
                 fn ($q) => $q->where('branch_id', $branch->id)
             ))
             ->whereDate('due_date', '>=', $from)
             ->whereDate('due_date', '<=', $to)
-            ->pluck('total_due')
-            ->reduce(fn (string $carry, mixed $value): string => bcadd($carry, (string) $value, 2), '0.00');
+            ->get(['id', 'due_date', 'total_due']);
+
+        $due = $schedules->reduce(
+            fn (string $carry, LoanSchedule $schedule): string => bcadd($carry, (string) $schedule->total_due, 2),
+            '0.00'
+        );
 
         $onTime = '0.00';
 
-        $loanIds = LoanSchedule::query()
-            ->when($branch !== null, fn ($query) => $query->whereHas(
-                'loan.member.centre',
-                fn ($q) => $q->where('branch_id', $branch->id)
-            ))
-            ->whereDate('due_date', '>=', $from)
-            ->whereDate('due_date', '<=', $to)
-            ->distinct()
-            ->pluck('loan_id');
+        if ($schedules->isNotEmpty()) {
+            $allocations = RepaymentAllocation::query()
+                ->whereIn('loan_schedule_id', $schedules->pluck('id'))
+                ->whereHas('repayment', fn ($query) => $query
+                    ->whereNull('reversed_at')
+                    ->whereNull('reversal_of_id'))
+                ->with('repayment:id,payment_date')
+                ->get()
+                ->groupBy('loan_schedule_id');
 
-        foreach ($loanIds as $loanId) {
-            $loanDue = LoanSchedule::query()
-                ->where('loan_id', $loanId)
-                ->whereDate('due_date', '>=', $from)
-                ->whereDate('due_date', '<=', $to)
-                ->pluck('total_due')
-                ->reduce(fn (string $carry, mixed $value): string => bcadd($carry, (string) $value, 2), '0.00');
+            foreach ($schedules as $schedule) {
+                $dueDate = $schedule->due_date instanceof Carbon
+                    ? $schedule->due_date->toDateString()
+                    : (string) $schedule->due_date;
 
-            $latestDue = (string) LoanSchedule::query()
-                ->where('loan_id', $loanId)
-                ->whereDate('due_date', '>=', $from)
-                ->whereDate('due_date', '<=', $to)
-                ->max('due_date');
+                $collected = '0.00';
 
-            $paid = $this->sumValidRepayments(
-                Repayment::query()
-                    ->where('loan_id', $loanId)
-                    ->when($branch !== null, fn ($query) => $query->whereHas(
-                        'loan.member.centre',
-                        fn ($q) => $q->where('branch_id', $branch->id)
-                    ))
-                    ->whereDate('payment_date', '>=', $from)
-                    ->whereDate('payment_date', '<=', $to)
-                    ->where('payment_date', '<=', $latestDue)
-            );
+                foreach ($allocations->get($schedule->id, []) as $allocation) {
+                    $paymentDate = $allocation->repayment?->payment_date instanceof Carbon
+                        ? $allocation->repayment->payment_date->toDateString()
+                        : (string) $allocation->repayment?->payment_date;
 
-            // On-time collection for a loan cannot exceed its dues.
-            $onTime = bcadd($onTime, bccomp($paid, $loanDue, 2) > 0 ? $loanDue : $paid, 2);
+                    if ($paymentDate === '' || $paymentDate > $dueDate) {
+                        continue;
+                    }
+
+                    $collected = bcadd(
+                        $collected,
+                        bcadd((string) $allocation->principal_amount, (string) $allocation->interest_amount, 2),
+                        2
+                    );
+                }
+
+                // On-time collection for one instalment cannot exceed its due amount.
+                $onTime = bcadd($onTime, bccomp($collected, (string) $schedule->total_due, 2) > 0
+                    ? (string) $schedule->total_due
+                    : $collected, 2);
+            }
         }
 
         $ratio = bccomp($due, '0', 2) > 0
