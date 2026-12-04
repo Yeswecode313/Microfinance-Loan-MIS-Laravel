@@ -52,6 +52,16 @@ class Repayment extends Model
         return $this->belongsTo(self::class, 'reversal_of_id');
     }
 
+    /**
+     * How this repayment was split across instalments — one row per
+     * instalment settled, with the principal / interest split.
+     * Reversal entries carry no allocations of their own.
+     */
+    public function allocations(): HasMany
+    {
+        return $this->hasMany(RepaymentAllocation::class);
+    }
+
     public function reversals(): HasMany
     {
         return $this->hasMany(self::class, 'reversal_of_id');
