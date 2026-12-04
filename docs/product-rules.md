@@ -26,6 +26,7 @@ applied → approved → disbursed → active → (arrears) → closed
 
 - Repayments are collected per centre, per collection date, on a **collection sheet**.
 - A repayment splits into principal part and interest part; interest is settled before principal on a partial payment.
+- Every repayment's split across instalments is stored in **`repayment_allocations`** — one row per instalment settled (`repayment_id`, `loan_schedule_id`, `principal_amount`, `interest_amount`), written in the same transaction as the repayment itself. A reversal restores exactly the instalments recorded there; it never guesses from the newest paid instalments.
 - Every repayment issues a receipt number; receipt numbers are unique and sequential per branch.
 - A collection sheet moves `draft → final → posted`. Once posted, its repayments cannot be edited — corrections go through a reversal entry.
 
@@ -51,7 +52,7 @@ applied → approved → disbursed → active → (arrears) → closed
 ## Reporting definitions
 
 - **PAR>30 (Portfolio at Risk over 30 days):** outstanding balance of loans with any instalment overdue by more than 30 days, divided by total outstanding portfolio.
-- **OTR (On-Time Recovery):** amount collected on or before due date in a period, divided by amount due in that period.
+- **OTR (On-Time Recovery):** amount collected on time in a period, divided by amount due in that period. On time is measured **per instalment**: an amount allocated to an instalment (see `repayment_allocations`) counts as on time only when the repayment's payment date is on or before that instalment's own due date — a payment late against its own instalment is late even when it falls inside the period, and a payment made before the period counts when it was on time for its instalment. On-time collection for one instalment is capped at its total due. Reversed repayments and reversal entries are excluded.
 - **Outstanding report:** per loan, per member, per centre, per branch — principal and interest outstanding.
 - Reports are exportable to CSV, Excel and PDF.
 
