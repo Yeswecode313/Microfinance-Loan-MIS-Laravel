@@ -7,6 +7,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class LoanSchedule extends Model
 {
@@ -51,6 +52,15 @@ class LoanSchedule extends Model
     public function loan(): BelongsTo
     {
         return $this->belongsTo(Loan::class);
+    }
+
+    /**
+     * Repayment allocations against this instalment: which repayments
+     * settled how much of it, principal and interest separately.
+     */
+    public function allocations(): HasMany
+    {
+        return $this->hasMany(RepaymentAllocation::class);
     }
 
     /**
