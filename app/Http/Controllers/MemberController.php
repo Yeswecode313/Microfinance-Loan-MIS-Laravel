@@ -105,6 +105,16 @@ class MemberController extends Controller
     {
         $data = $request->validated();
 
+        // Defence in depth (the FormRequest already validates this):
+        // never admit a member into another branch's centre, even if
+        // validation is bypassed by a future caller.
+        $centre = Centre::query()->findOrFail((int) $data['centre_id']);
+        $restrictedId = BranchScope::restrictedBranchId($request->user());
+
+        if ($restrictedId !== null && (int) $centre->branch_id !== $restrictedId) {
+            abort(403, 'You may only admit members into your own branch.');
+        }
+
         $member = Member::query()->create([
             'centre_id' => $data['centre_id'],
             'group_id' => $data['group_id'] ?? null,
