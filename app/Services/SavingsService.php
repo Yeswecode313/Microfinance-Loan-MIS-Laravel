@@ -71,11 +71,17 @@ class SavingsService
             ]);
         }
 
-        if ($account->status !== 'active') {
-            throw new DomainException('Deposits can only be made to an active savings account.');
-        }
-
         return DB::transaction(function () use ($account, $amount, $txnDate, $user) {
+            // Lock the account row FIRST and re-read it: the new
+            // balance must be computed from the freshly locked row,
+            // never from a stale model passed in by the caller (or
+            // read by a concurrent request before this transaction).
+            $account = SavingsAccount::where('id', $account->id)->lockForUpdate()->firstOrFail();
+
+            if ($account->status !== 'active') {
+                throw new DomainException('Deposits can only be made to an active savings account.');
+            }
+
             $newBalance = bcadd((string) $account->balance, $amount, 2);
 
             $transaction = SavingsTransaction::create([
@@ -118,17 +124,25 @@ class SavingsService
             ]);
         }
 
-        if ($account->status !== 'active') {
-            throw new DomainException('Withdrawals can only be made from an active savings account.');
-        }
-
-        if (bccomp($amount, (string) $account->balance, 2) > 0) {
-            throw ValidationException::withMessages([
-                'amount' => 'Withdrawal amount exceeds the available balance of '.(string) $account->balance.'.',
-            ]);
-        }
-
         return DB::transaction(function () use ($account, $amount, $txnDate, $user) {
+            // Lock the account row FIRST and re-read it: the
+            // sufficient-funds check and the new balance must both
+            // come from the freshly locked row. Checking the balance
+            // before the transaction (on a possibly stale model)
+            // lets two concurrent full-balance withdrawals both pass
+            // and drive the balance negative.
+            $account = SavingsAccount::where('id', $account->id)->lockForUpdate()->firstOrFail();
+
+            if ($account->status !== 'active') {
+                throw new DomainException('Withdrawals can only be made from an active savings account.');
+            }
+
+            if (bccomp($amount, (string) $account->balance, 2) > 0) {
+                throw ValidationException::withMessages([
+                    'amount' => 'Withdrawal amount exceeds the available balance of '.(string) $account->balance.'.',
+                ]);
+            }
+
             $newBalance = bcsub((string) $account->balance, $amount, 2);
 
             $transaction = SavingsTransaction::create([
@@ -175,11 +189,16 @@ class SavingsService
             ]);
         }
 
-        if ($account->status !== 'active') {
-            throw new DomainException('Interest can only be posted to an active savings account.');
-        }
-
         return DB::transaction(function () use ($account, $amount, $txnDate, $user) {
+            // Same lock + re-read as deposit/withdraw: the credited
+            // balance must come from the freshly locked row, never
+            // from a stale model passed in by the caller.
+            $account = SavingsAccount::where('id', $account->id)->lockForUpdate()->firstOrFail();
+
+            if ($account->status !== 'active') {
+                throw new DomainException('Interest can only be posted to an active savings account.');
+            }
+
             $newBalance = bcadd((string) $account->balance, $amount, 2);
 
             $transaction = SavingsTransaction::create([
