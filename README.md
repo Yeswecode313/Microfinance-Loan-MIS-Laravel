@@ -2,7 +2,7 @@
 
 A loan management and Management Information System (MIS) for microfinance NGOs — designed around the way Bangladeshi MFIs actually work: branches, centres, members, loans, savings, collections, and MRA / PKSF-style reporting.
 
-**Status: working application.** Roadmap Phase 1 (MVP) and Phase 2 (core completeness) are built and verified, including the two associate modules — Branch MIS & Head-Office Reporting and Member, Group & Savings Management. See [BUILD_REPORT.md](BUILD_REPORT.md) for the verification evidence (test suite, seeded data, smoke check).
+**Status: working application.** Roadmap Phase 1 (MVP) and Phase 2 (core completeness) are built and verified, including the two associate modules — Branch MIS & Head-Office Reporting and Member, Group & Savings Management. See [BUILD_REPORT.md](BUILD_REPORT.md) for the verification evidence (test suite, seeded data, smoke check). MySQL 8 is the production target; the test suite has so far been verified on SQLite — run it against MySQL before first production use.
 
 ## What it does
 
@@ -21,7 +21,7 @@ A loan management and Management Information System (MIS) for microfinance NGOs 
 
 - **PHP 8.3** + **Laravel 12**
 - **SQLite** for local development and verification; **MySQL 8** is the production target (set `DB_CONNECTION=mysql` in `.env` — see below)
-- **Blade + Tailwind CSS** (Tailwind via CDN, no Vite build step)
+- **Blade + Tailwind CSS** (Tailwind via CDN in this demo UI; a Vite production build is a planned hardening step)
 - **Eloquent ORM** — 21 migrations, 12 seeders, 11 factories
 - **Pest / PHPUnit** — 61 tests, all passing (schedule, interest and arrears math; ledger balance; RBAC; reports; branch consolidation; member profile)
 - **GitHub Actions** — CI on every push (PHP 8.3, Composer install, Pest)
@@ -43,6 +43,8 @@ Open http://127.0.0.1:8000 and sign in with the demonstration account:
 
 The seeder creates 3 branches, 11 centres, 28 groups, 400 members, 600 loans, 500 savings accounts and 12 months of collections, plus 9 demonstration users (one per role). Daily arrears refresh runs via `php artisan loans:refresh-arrears` (scheduled daily).
 
+> **Security note:** the demonstration users exist only for local evaluation. Change or disable them before any real deployment — and the seeder refuses to run when `APP_ENV=production`, so `php artisan migrate --seed` can never create demo users on a production system.
+
 ### Production database (MySQL 8)
 
 Set in `.env`:
@@ -57,10 +59,6 @@ DB_PASSWORD=...
 ```
 
 Then run `php artisan migrate --seed`. Money is stored as `DECIMAL(15,2)` and computed with bcmath (scale 2), never floats; the same migrations run on MySQL 8. Note: the MySQL path has not been exercised on this machine (verification used SQLite) — run the test suite against MySQL before first production use.
-
-### Note for this development VM
-
-The VM restores wipe system-installed packages (PHP, Composer) while the home directory survives. If `php` is missing after a restart, reinstall PHP 8.3 with extensions (cli, common, mbstring, xml, curl, zip, sqlite3, intl, bcmath, gd) and Composer 2.x, then `composer install` is not needed again — `vendor/` survives. The full reinstall steps are in [BUILD_REPORT.md](BUILD_REPORT.md).
 
 ## Documentation
 
@@ -77,4 +75,4 @@ All seeded data is a synthetic **sample dataset for demonstration and evaluation
 
 ## License
 
-MIT — see `LICENSE` when added.
+Licensed under the MIT License. See `LICENSE` for details.
