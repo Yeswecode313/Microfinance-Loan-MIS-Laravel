@@ -68,9 +68,15 @@ Route::middleware('auth')->group(function (): void {
     Route::post('savings-accounts/{account}/withdraw', [SavingsAccountController::class, 'withdraw'])->name('savings-accounts.withdraw');
 
     // Head office and branch targets (admin + branch manager).
-    Route::get('head-office', [HeadOfficeController::class, 'dashboard'])->name('head-office.dashboard');
-    Route::get('head-office/branch/{branch}', [HeadOfficeController::class, 'branchReport'])->name('head-office.branch');
-    Route::get('head-office/consolidated', [HeadOfficeController::class, 'consolidated'])->name('head-office.consolidated');
+    // Head-office views consolidate every branch, so they are
+    // restricted to head-office roles at the route level; the
+    // controller additionally authorises each action (see
+    // HeadOfficePolicy) so a direct URL cannot bypass the gate.
+    Route::middleware('role:admin,branch_manager')->group(function (): void {
+        Route::get('head-office', [HeadOfficeController::class, 'dashboard'])->name('head-office.dashboard');
+        Route::get('head-office/branch/{branch}', [HeadOfficeController::class, 'branchReport'])->name('head-office.branch');
+        Route::get('head-office/consolidated', [HeadOfficeController::class, 'consolidated'])->name('head-office.consolidated');
+    });
     Route::resource('branch-targets', BranchTargetController::class)
         ->only(['index', 'create', 'store', 'edit', 'update', 'destroy'])
         ->middleware('role:admin,branch_manager');
