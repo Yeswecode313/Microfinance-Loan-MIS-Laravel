@@ -61,12 +61,13 @@ class LoanSeeder extends Seeder
 
             $loanService->disburse($loan, $admin);
 
-            if ($i < 490) {
+            if ($i < 560) {
                 // Active loan, disbursed within the past 10 months.
                 $this->backdateDisbursement($loan, Carbon::now()->subMonths(random_int(0, 10)));
             } elseif ($i < 590) {
-                // Arrears loan: disbursed 4-11 months ago with instalments
-                // left unpaid, so refreshArrears() flags it below.
+                // Arrears loan (30 of 600): disbursed 4-11 months ago with instalments
+                // left unpaid, so refreshArrears() flags it below. Kept small so
+                // the demonstration dataset's PAR>30 stays in a realistic 5-10% band.
                 $this->backdateDisbursement($loan, Carbon::now()->subMonths(random_int(4, 11)));
             } else {
                 $loanService->writeOff(
