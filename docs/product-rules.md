@@ -39,6 +39,14 @@ applied → approved → disbursed → active → (arrears) → closed
 
 - Every financial event posts balanced debit/credit entries: disbursement, repayment, savings deposit, savings withdrawal, interest accrual, write-off.
 - The ledger is append-only. Mistakes are fixed with reversing entries, never by editing or deleting rows.
+- **Posting rules** (each entry is one balanced row: debit account / credit account, one amount):
+  - Disbursement: Dr 1101 Loans Receivable / Cr 1001 Cash (principal).
+  - Interest accrual at disbursement: Dr 1102 Interest Receivable / Cr 4001 Interest Income (full schedule interest). Interest is recognised in full at disbursement and carried as a receivable until collected, so 1102 always equals the loans' outstanding interest.
+  - Repayment: Dr 1001 Cash / Cr 1101 Loans Receivable (principal part) and Dr 1001 Cash / Cr 1102 Interest Receivable (interest part) — two rows sharing one reference; interest is settled before principal.
+  - Savings deposit: Dr 1001 Cash / Cr 2001 Member Savings Liability (2002 for DPS). Withdrawal is the reverse. DPS interest: Dr 5002 Interest Expense / Cr 2002 DPS Liability.
+  - Write-off: Dr 5001 Write-off Expense / Cr 1101 (outstanding principal) and Dr 5001 / Cr 1102 (outstanding interest), two rows sharing one reference.
+  - Opening balance (sample data only): Dr 1001 Cash / Cr 3001 Capital Fund.
+- **Reconciliation invariants** (checked by the seed verification): Loans Receivable (1101) net = outstanding principal of active + arrears loans; Interest Receivable (1102) net = outstanding interest of active + arrears loans; no savings account ever goes negative.
 
 ## Reporting definitions
 
