@@ -1,8 +1,8 @@
 # Build Report — Microfinance Loan MIS
 
-**Repository:** Yeswecode313/microfinance-loan-mis-laravel
+**Repository:** Yeswecode313/Microfinance-Loan-MIS-Laravel
 **Built:** 2026-12-04 (Laravel 12.75.0, PHP 8.3.6, Pest 3.8.7)
-**Status: complete and verified.** Roadmap Phase 1 (MVP) + Phase 2 (core completeness) plus the two associate modules (Branch MIS & Head-Office Reporting; Member, Group & Savings Management) are implemented in place. All 61 tests pass; migrations and seeding run clean; the HTTP smoke check passes.
+**Status: application implementation and SQLite verification completed; MySQL production-readiness verification outstanding.** Roadmap Phase 1 (MVP) + Phase 2 (core completeness) plus the two associate modules (Branch MIS & Head-Office Reporting; Member, Group & Savings Management) are implemented in place. All 61 tests pass; migrations and seeding run clean; the HTTP smoke check passes.
 
 ## What was built
 
@@ -108,32 +108,20 @@ Sign in with `admin@mis.demo` / `password`. Daily arrears refresh: `php artisan 
 
 Production database is MySQL 8: set `DB_CONNECTION=mysql` plus host/port/database/username/password in `.env`, then `php artisan migrate --seed`.
 
-### Environment setup on this VM
+### Local setup
 
-The VM had no PHP or Composer. They were installed from the Ubuntu 24.04 archive (PHP 8.3.6 + extensions cli, common, mbstring, xml, curl, zip, sqlite3, intl, bcmath, gd; Composer 2.11.3). The VM restores wipe system-installed packages while the home directory survives, so after a restart the reinstall is needed again. The reliable path used here (the apt mirror is very slow, ~50 kB/s, and a system apt process holds the lock at boot — do not kill it):
+Requirements: PHP 8.3 with extensions cli, common, mbstring, xml, curl,
+zip, sqlite3, intl, bcmath, gd; Composer 2. Then:
 
 ```bash
-# .deb files for php8.3-* are already in /var/cache/apt/archives from the first install.
-# Download the small missing library .debs directly (fast) and install everything with dpkg:
-cd /tmp
-curl -sSL -O http://archive.ubuntu.com/ubuntu/pool/main/libo/libonig/libonig5_6.9.9-1build1_amd64.deb
-curl -sSL -O http://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3_amd64.deb
-curl -sSL -O http://archive.ubuntu.com/ubuntu/pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10_amd64.deb
-curl -sSL -O http://archive.ubuntu.com/ubuntu/pool/main/r/readline/libreadline8t64_8.2-4build1_amd64.deb
-curl -sSL -O http://archive.ubuntu.com/ubuntu/pool/main/libs/libsodium/libsodium23_1.0.18-1build2_amd64.deb
-curl -sSL -O "http://archive.ubuntu.com/ubuntu/pool/main/a/argon2/libargon2-1_0~20190702+dfsg-4build1_amd64.deb"
-curl -sSL -O "http://archive.ubuntu.com/ubuntu/pool/main/n/ncurses/libtinfo6_6.4+20240113-1ubuntu2_amd64.deb"
-sudo dpkg -i /tmp/lib*.deb /var/cache/apt/archives/php-common_*.deb \
-  /var/cache/apt/archives/libgd3_*.deb /var/cache/apt/archives/libzip4t64_*.deb \
-  /var/cache/apt/archives/php8.3-*.deb
-php -v   # PHP 8.3.6
-# Composer (official installer):
-curl -sSL https://getcomposer.org/installer -o /tmp/composer-setup.php
-php /tmp/composer-setup.php --quiet --install-dir=/usr/local/bin --filename=composer
-composer --version   # Composer 2.11.3
+composer install
+cp .env.example .env
+php artisan key:generate
+php artisan migrate --seed
+php artisan serve
 ```
 
-`vendor/` (90 MB) survives a VM restore, so `composer install` is not needed again after reinstalling the binaries. The app's own dependencies (Pest 3.8.7, PhpSpreadsheet 3, DomPDF 3, Faker) are already in `vendor/` and `composer.lock`.
+Frontend assets are built with Vite (`npm ci && npm run build`).
 
 ## Integration fixes made (beyond the work packages)
 
