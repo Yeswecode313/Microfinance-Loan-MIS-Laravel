@@ -35,6 +35,18 @@ class BranchScope
     }
 
     /**
+     * The single branch a branch-restricted user is confined to, or
+     * null when the user may work across branches. This is the
+     * "authorised branch" for write validation and report scoping:
+     * a restricted user may only create records for, and only see
+     * reports for, this branch.
+     */
+    public static function restrictedBranchId(User $user): ?int
+    {
+        return self::isBranchRestricted($user) ? (int) $user->branch_id : null;
+    }
+
+    /**
      * Restrict a members query to the field officer's own branch.
      * Members belong to a branch through their centre.
      */
