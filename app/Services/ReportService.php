@@ -102,8 +102,12 @@ class ReportService
      * PAR>30: loans with any instalment overdue by more than 30 days.
      * par30_ratio = at-risk outstanding / total outstanding, as a
      * 2-decimal string, with a percent form alongside it.
+     *
+     * When a branch is given, both the at-risk loans and the
+     * denominator are scoped to that branch, so a branch-restricted
+     * user only ever sees their own branch's ratio.
      */
-    public function par30(): array
+    public function par30(?Branch $branch = null): array
     {
         $cutoff = Carbon::today()->subDays(30)->toDateString();
 
@@ -116,6 +120,10 @@ class ReportService
         $loans = Loan::query()
             ->whereIn('id', $atRiskLoanIds)
             ->whereIn('status', ['active', 'arrears'])
+            ->when($branch !== null, fn ($query) => $query->whereHas(
+                'member.centre',
+                fn ($q) => $q->where('branch_id', $branch->id)
+            ))
             ->with(['member.centre.branch'])
             ->orderBy('loan_no')
             ->get();
@@ -142,7 +150,7 @@ class ReportService
             $atRisk = bcadd($atRisk, $outstandingTotal, 2);
         }
 
-        $totalOutstanding = $this->totalOutstanding();
+        $totalOutstanding = $this->totalOutstanding($branch);
 
         $ratio = bccomp($totalOutstanding, '0', 2) > 0
             ? self::round2(bcmul(bcdiv($atRisk, $totalOutstanding, 6), '100', 6))
@@ -165,10 +173,17 @@ class ReportService
      * OTR (On-Time Recovery) for a period: amount due in the period
      * vs amount collected on or before the due date; ratio as a
      * 2-decimal string with a percent form alongside it.
+     *
+     * When a branch is given, dues and collections are scoped to
+     * loans of that branch only.
      */
-    public function otr(string $from, string $to): array
+    public function otr(string $from, string $to, ?Branch $branch = null): array
     {
         $due = LoanSchedule::query()
+            ->when($branch !== null, fn ($query) => $query->whereHas(
+                'loan.member.centre',
+                fn ($q) => $q->where('branch_id', $branch->id)
+            ))
             ->whereDate('due_date', '>=', $from)
             ->whereDate('due_date', '<=', $to)
             ->pluck('total_due')
@@ -177,6 +192,10 @@ class ReportService
         $onTime = '0.00';
 
         $loanIds = LoanSchedule::query()
+            ->when($branch !== null, fn ($query) => $query->whereHas(
+                'loan.member.centre',
+                fn ($q) => $q->where('branch_id', $branch->id)
+            ))
             ->whereDate('due_date', '>=', $from)
             ->whereDate('due_date', '<=', $to)
             ->distinct()
@@ -199,6 +218,10 @@ class ReportService
             $paid = $this->sumValidRepayments(
                 Repayment::query()
                     ->where('loan_id', $loanId)
+                    ->when($branch !== null, fn ($query) => $query->whereHas(
+                        'loan.member.centre',
+                        fn ($q) => $q->where('branch_id', $branch->id)
+                    ))
                     ->whereDate('payment_date', '>=', $from)
                     ->whereDate('payment_date', '<=', $to)
                     ->where('payment_date', '<=', $latestDue)
@@ -227,11 +250,16 @@ class ReportService
 
     /**
      * Loans disbursed in a period, with count and amount totals.
+     * When a branch is given, only that branch's loans are listed.
      */
-    public function disbursements(string $from, string $to): array
+    public function disbursements(string $from, string $to, ?Branch $branch = null): array
     {
         $loans = Loan::query()
             ->with(['member.centre.branch'])
+            ->when($branch !== null, fn ($query) => $query->whereHas(
+                'member.centre',
+                fn ($q) => $q->where('branch_id', $branch->id)
+            ))
             ->whereDate('disbursement_date', '>=', $from)
             ->whereDate('disbursement_date', '<=', $to)
             ->orderBy('disbursement_date')
@@ -267,11 +295,16 @@ class ReportService
      * reversal entries are excluded, so the total is money actually
      * held. Rows carry receipt, loan, member, principal / interest
      * split, payment date and collector, plus totals.
+     * When a branch is given, only that branch's repayments are listed.
      */
-    public function collections(string $from, string $to): array
+    public function collections(string $from, string $to, ?Branch $branch = null): array
     {
         $repayments = Repayment::query()
             ->with(['loan.member.centre.branch'])
+            ->when($branch !== null, fn ($query) => $query->whereHas(
+                'loan.member.centre',
+                fn ($q) => $q->where('branch_id', $branch->id)
+            ))
             ->whereDate('payment_date', '>=', $from)
             ->whereDate('payment_date', '<=', $to)
             ->whereNull('reversed_at')
@@ -484,12 +517,16 @@ class ReportService
 
     /**
      * Total outstanding (principal + interest) across active and
-     * arrears loans.
+     * arrears loans, optionally scoped to one branch.
      */
-    private function totalOutstanding(): string
+    private function totalOutstanding(?Branch $branch = null): string
     {
         return Loan::query()
             ->whereIn('status', ['active', 'arrears'])
+            ->when($branch !== null, fn ($query) => $query->whereHas(
+                'member.centre',
+                fn ($q) => $q->where('branch_id', $branch->id)
+            ))
             ->get(['outstanding_principal', 'outstanding_interest'])
             ->reduce(
                 fn (string $carry, Loan $loan): string => bcadd(
