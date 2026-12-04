@@ -17,8 +17,8 @@ use Illuminate\Database\Seeder;
  * Seeds 12 months of collection sheets with repayments recorded through
  * RepaymentService, so receipts, ledger postings and audit records stay
  * consistent. Each centre gets one sheet per month; instalments due in
- * that month are collected in about 85% of cases, so a realistic share
- * of instalments falls into arrears. Past months are posted; the current
+ * that month are collected in about 98% of cases, so only a realistic
+ * small share of instalments falls into arrears. Past months are posted; the current
  * month stays at final. Loans repaid in full are closed by
  * LoanService::refreshArrears() at the end.
  */
@@ -70,7 +70,7 @@ class CollectionSeeder extends Seeder
                         continue;
                     }
 
-                    if (random_int(1, 100) > 85) {
+                    if (random_int(1, 100) > 98) {
                         continue;
                     }
 
