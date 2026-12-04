@@ -19,10 +19,10 @@ use Illuminate\Validation\ValidationException;
  * never stored twice — so consolidation always agrees with the
  * underlying records.
  *
- * On-time rule (shared with ReportService::otr): repayment-to-
- * instalment attribution is not stored, so a repayment counts as
- * on time when its payment date is on or before the latest
- * instalment due date for that loan in the period.
+ * On-time rule (shared with ReportService::otr): every repayment's
+ * split across instalments is stored in repayment_allocations, so a
+ * repayment counts as on time when every instalment it settled that
+ * falls due in the period was paid on or before its own due date.
  */
 class BranchReportService
 {
@@ -140,7 +140,7 @@ class BranchReportService
             ->whereDate('payment_date', '<=', $to)
             ->whereNull('reversed_at')
             ->whereNull('reversal_of_id')
-            ->with('loan.schedules')
+            ->with(['loan.schedules', 'allocations.loanSchedule'])
             ->get()
             ->groupBy('collected_by');
 
@@ -165,20 +165,61 @@ class BranchReportService
                     ? $repayment->payment_date->toDateString()
                     : (string) $repayment->payment_date;
 
-                $latestDue = $repayment->loan?->schedules
-                    ->map(fn ($schedule) => $schedule->due_date instanceof Carbon
-                        ? $schedule->due_date->toDateString()
-                        : (string) $schedule->due_date)
-                    ->filter(fn (string $dueDate) => $dueDate >= $from && $dueDate <= $to)
-                    ->max();
+                // Per-instalment rule: the repayment is on time when
+                // every instalment it settled that falls due in the
+                // period was paid on or before its own due date.
+                // Repayments with no settled instalment due in the
+                // period are excluded from the percentage.
+                $allocations = $repayment->allocations;
 
-                if ($latestDue === null) {
+                if ($allocations->isEmpty()) {
+                    // Legacy fallback: repayments recorded before
+                    // allocations were stored — judge against the
+                    // latest instalment due date for the loan in the
+                    // period, as before.
+                    $latestDue = $repayment->loan?->schedules
+                        ->map(fn ($schedule) => $schedule->due_date instanceof Carbon
+                            ? $schedule->due_date->toDateString()
+                            : (string) $schedule->due_date)
+                        ->filter(fn (string $dueDate) => $dueDate >= $from && $dueDate <= $to)
+                        ->max();
+
+                    if ($latestDue === null) {
+                        continue;
+                    }
+
+                    $onTimeBase++;
+
+                    if ($paymentDate <= $latestDue) {
+                        $onTimeCount++;
+                    }
+
+                    continue;
+                }
+
+                $inPeriod = $allocations->filter(function ($allocation) use ($from, $to): bool {
+                    $dueDate = $allocation->loanSchedule?->due_date instanceof Carbon
+                        ? $allocation->loanSchedule->due_date->toDateString()
+                        : (string) $allocation->loanSchedule?->due_date;
+
+                    return $dueDate !== '' && $dueDate >= $from && $dueDate <= $to;
+                });
+
+                if ($inPeriod->isEmpty()) {
                     continue;
                 }
 
                 $onTimeBase++;
 
-                if ($paymentDate <= $latestDue) {
+                $allOnTime = $inPeriod->every(function ($allocation) use ($paymentDate): bool {
+                    $dueDate = $allocation->loanSchedule?->due_date instanceof Carbon
+                        ? $allocation->loanSchedule->due_date->toDateString()
+                        : (string) $allocation->loanSchedule?->due_date;
+
+                    return $dueDate !== '' && $paymentDate <= $dueDate;
+                });
+
+                if ($allOnTime) {
                     $onTimeCount++;
                 }
             }
