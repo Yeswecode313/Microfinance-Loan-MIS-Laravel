@@ -23,7 +23,7 @@
 - Audit log on all financial mutations
 - CSV / Excel / PDF exports
 - Tests for schedule, interest and arrears math (Pest/PHPUnit)
-- Demo data seeder (3 branches, 10–12 centres, 300–500 members, 500–800 loans, 12 months of collections) — all fake data, clearly labelled
+- Demo data seeder (3 branches, 10–12 centres, 300–500 members, 500–800 loans, 12 months of collections) — synthetic sample data, clearly labelled as a demonstration dataset
 - Screenshots + demo login in the README
 
 ## Phase 3 — Hardening (after Phase 2)
