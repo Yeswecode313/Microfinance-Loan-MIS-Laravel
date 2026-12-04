@@ -2,7 +2,7 @@
 
 **Repository:** Yeswecode313/Microfinance-Loan-MIS-Laravel
 **Built:** 2026-12-04 (Laravel 12.75.0, PHP 8.3.6, Pest 3.8.7)
-**Status: application implementation and SQLite verification completed; MySQL production-readiness verification outstanding.** Roadmap Phase 1 (MVP) + Phase 2 (core completeness) plus the two associate modules (Branch MIS & Head-Office Reporting; Member, Group & Savings Management) are implemented in place. All 61 tests pass; migrations and seeding run clean; the HTTP smoke check passes.
+**Status: application implementation verified on SQLite and MySQL 8 (CI run #54, 2026-12-04: both jobs green — `test` 81 passed, `test-mysql` 81 passed).** Roadmap Phase 1 (MVP) + Phase 2 (core completeness) plus the two associate modules (Branch MIS & Head-Office Reporting; Member, Group & Savings Management) are implemented in place. All 83 tests pass; migrations and seeding run clean; the HTTP smoke check passes.
 
 ## What was built
 
@@ -17,7 +17,7 @@
 - **Double-entry ledger** — every financial event posts balanced entries in the same database transaction; the ledger is append-only. Posting rules are documented in [docs/product-rules.md](docs/product-rules.md). Interest is recognised in full at disbursement (Dr Interest Receivable / Cr Interest Income), so the Interest Receivable balance always equals the loans' outstanding interest.
 - **Reports** — PAR>30, On-Time Recovery (OTR), outstanding (per loan / member / centre / branch), disbursement and collection reports; exportable to CSV, Excel (PhpSpreadsheet) and PDF (DomPDF).
 - **Audit log** — every create/update/delete/approval of members, loans, repayments and ledger postings records the acting user, action, and old/new values.
-- **UI** — Blade + Tailwind (CDN, no Vite build), navy NGO-MIS theme; dashboard shows total outstanding, PAR>30, OTR, today's collections, member/active-loan/branch counts.
+- **UI** — Blade + Tailwind via a Vite build (`npm ci && npm run build`; no CDN), navy NGO-MIS theme; dashboard shows total outstanding, PAR>30, OTR, today's collections, member/active-loan/branch counts.
 
 ### Associate module 1 — Branch MIS & Head-Office Reporting
 
@@ -35,16 +35,27 @@
 
 ## Verification results
 
-### Test suite — 61 passed, 0 failed (351 assertions)
+### Test suite — 83 passed, 0 failed (469 assertions)
 
 ```
 vendor/bin/pest
-Tests: 61 passed (351 assertions)
+Tests: 83 passed (469 assertions)
 ```
 
-29 Unit + 32 Feature tests across 16 files, covering: flat and declining schedule math (totals match principal + interest exactly; declining amortises to zero), frozen-rate schedule generation, arrears transitions, ledger posting/balance/reversal, receipt sequencing, savings deposit/withdrawal/over-withdrawal, branch consolidation totals, target vs achievement, officer performance, member profile aggregation, loan lifecycle end-to-end, collection-sheet posting and reversal, RBAC scoping, report figures and exports, auth flows.
+29 Unit + 54 Feature tests across 20 files, covering: flat and declining schedule math (totals match principal + interest exactly; declining amortises to zero), frozen-rate schedule generation, arrears transitions, ledger posting/balance/reversal, receipt sequencing, savings deposit/withdrawal/over-withdrawal, branch consolidation totals, target vs achievement, officer performance, member profile aggregation, loan lifecycle end-to-end, collection-sheet posting and reversal, RBAC scoping, report figures and exports, auth flows — plus the hardening sprint: branch isolation (cross-branch `?branch_id=` / `?centre_id=` → 403, negative authorisation tests), repayment allocations with exact reversal, per-instalment OTR, concurrency row locking, and PAR>30 report rows (outstanding + overdue days).
 
-Note: the work-package manifest estimated 66 cases; the files as delivered contain 61 test definitions. All 61 pass — nothing was skipped.
+The work-package manifest estimated 66 cases; the files as delivered contain 83 test definitions. All 83 pass — nothing was skipped.
+
+### Hardening sprint (2026-12-04)
+
+After the professional review, five fixes landed (27 commits, no history rewritten):
+
+1. **Branch isolation.** `/head-office/*` moved from plain `auth` into a `role:admin,branch_manager` group with `$this->authorize()` on all head-office actions; reports clamp to the requester's branch and reject cross-branch `?branch_id=` / `?centre_id=` with 403; member/loan/collection-sheet creates validate centre/member/branch ownership at FormRequest + service + controller layers. 10 new negative-authorisation tests.
+2. **Repayment allocations + exact OTR.** New `repayment_allocations` table (migration `2026_12_04_000019`); `record()` writes allocation rows in the same transaction and `reverse()` restores the exact stored allocations (newest-first unwind kept only as a fallback for pre-allocation repayments). OTR is now computed per instalment against its own due date from the stored allocations, in `ReportService` and `BranchReportService` (officer performance). 6 new tests.
+3. **Concurrency.** `lockForUpdate()` + re-read on the loan row in `record()` / repayment row in `reverse()`, and on the savings account row in `deposit()` / `withdraw()` / `postInterest()`. 4 new tests (stale-model assertions; the lock itself only engages on MySQL/Postgres — SQLite compiles it to no SQL).
+4. **Vite migration.** Tailwind CDN removed (zero `cdn.tailwindcss` references left); `@apply` nav styles moved into `resources/css/app.css` (Tailwind v3 opacity syntax converted to v4); layouts call `@vite(['resources/css/app.css','resources/js/app.js'])`; `package-lock.json` added so `npm ci` works; `/public/build` gitignored and built in CI.
+5. **MySQL CI job.** `.github/workflows/ci.yml` now runs two jobs: `test` (SQLite) and `test-mysql` (MySQL 8.0 service, `DB_CONNECTION=mysql`), both with the Node + Vite build step. All 21 migrations audited: zero MySQL-incompatible, zero fixed (portable Schema Builder types only; longest FK identifier 47 chars < 64). **CI run #54 (2026-12-04): both jobs green — 81 passed (461 assertions) on SQLite and 81 passed on MySQL 8.**
+6. **PAR>30 report fix.** The report view read keys the service never returned, so every row showed blank overdue days and BDT 0.00 outstanding. The service now returns `overdue_days` (days since the earliest missed due date, computed from the oldest unpaid instalment) and `outstanding` per row, and the export headers include Overdue Days. 2 new regression tests (the overdue-days assertion matches the exact cell value, so a negative count cannot hide behind the digits).
 
 ### Migrations and seeding — clean
 
@@ -53,9 +64,10 @@ php artisan migrate:fresh --seed
 ```
 
 - 21 migrations (18 domain + cache + jobs + sessions), all run.
-- Seeded sample dataset (second seed run, after the ledger fix): 3 branches, 11 centres, 28 groups, 400 members, 4 loan products, 600 loans, 8,506 schedule rows, 500 savings accounts, 2,189 savings transactions, 124 collection sheets, 1,901 repayments, 6,992 ledger entries, 15,535 audit rows, 36 branch targets, 9 users, 10 chart-of-accounts entries.
-- Loan mix after seeding: 60 applied, 50 approved, 257 active, 208 arrears, 15 closed, 10 written off. (Arrears is higher than the 100 the seeder aimed for because backdated active loans with unpaid instalments past due are also flagged by the arrears refresh — correct derived behaviour. Fully repaid loans close automatically.)
-- Total outstanding in the seeded data: BDT 57,967,948.35.
+- Seeded sample dataset (re-seeded 2026-12-04, after the PAR tuning below): 3 branches, 11 centres, 28 groups, 400 members, 4 loan products, 600 loans, 8,322 schedule rows, 500 savings accounts, 2,173 savings transactions, 122 collection sheets, 1,934 repayments, 1,934 repayment allocations, 7,042 ledger entries, 15,590 audit rows, 36 branch targets, 9 users, 10 chart-of-accounts entries.
+- Loan mix after seeding: 60 applied, 50 approved, 404 active, 39 arrears, 37 closed, 10 written off. (The seeder aims for 450 active / 30 arrears; backdated active loans with unpaid instalments past due are also flagged by the arrears refresh, and fully repaid loans close automatically — correct derived behaviour.)
+- Total outstanding in the seeded data: BDT 49,932,361.29.
+- **PAR tuning (2026-12-04).** The first seed produced PAR>30 of 41.95% (208 loans at risk) — unrealistically high for a demonstration portfolio. The seeders were tuned to a realistic band: arrears loans 100 → 30 of 600, collection rate 85% → 98% of due instalments. Re-seeded PAR>30 is **9.28%** (39 loans, BDT 4,632,362.07 at risk) — a healthy-portfolio figure.
 - Seed time: ~60 seconds (SQLite WAL + synchronous OFF for the seed only; see `DatabaseSeeder`).
 
 ### Ledger reconciliation — ties out exactly
@@ -64,9 +76,9 @@ Checked against the seeded database (all figures BDT):
 
 | Check | Expected | Actual |
 |---|---|---|
-| Loans Receivable (1101) net | = outstanding principal | 45,595,022.94 = 45,595,022.94 |
-| Interest Receivable (1102) net | = outstanding interest | 12,372,925.41 = 12,372,925.41 |
-| Cash (1001) net | positive | +112,464,767.75 |
+| Loans Receivable (1101) net | = outstanding principal | 39,324,909.55 = 39,324,909.55 |
+| Interest Receivable (1102) net | = outstanding interest | 10,607,451.74 = 10,607,451.74 |
+| Cash (1001) net | positive | +117,872,989.67 |
 | Negative savings balances | 0 | 0 |
 | Trial balance (debits − credits) | 0 | 0 |
 
@@ -80,7 +92,7 @@ Server started with `php artisan serve` against the seeded SQLite database; sign
 |---|---|
 | GET /login | 200 |
 | POST /login | 302 → /dashboard |
-| GET /dashboard | 200 (shows Total Outstanding, PAR > 30 at 41.95%, On-Time Recovery, Today's Collections) |
+| GET /dashboard | 200 (shows Total Outstanding, PAR > 30 at 9.28%, On-Time Recovery, Today's Collections) |
 | GET /head-office | 200 |
 | GET /head-office/branch/1 | 200 |
 | GET /head-office/consolidated?format=pdf | 200, application/pdf |
@@ -98,6 +110,7 @@ Server started with `php artisan serve` against the seeded SQLite database; sign
 
 ```bash
 composer install
+npm ci && npm run build
 cp .env.example .env
 php artisan key:generate
 php artisan migrate --seed
@@ -111,10 +124,11 @@ Production database is MySQL 8: set `DB_CONNECTION=mysql` plus host/port/databas
 ### Local setup
 
 Requirements: PHP 8.3 with extensions cli, common, mbstring, xml, curl,
-zip, sqlite3, intl, bcmath, gd; Composer 2. Then:
+zip, sqlite3, intl, bcmath, gd; Composer 2; Node 24. Then:
 
 ```bash
 composer install
+npm ci && npm run build
 cp .env.example .env
 php artisan key:generate
 php artisan migrate --seed
@@ -143,9 +157,8 @@ The five work packages were written in parallel against a written architecture c
 
 ## Known limitations (honest)
 
-- **MySQL 8 not exercised here.** All verification ran on SQLite. The migrations, DECIMAL(15,2) money columns and bcmath arithmetic are MySQL-compatible by design, but run the test suite against MySQL before first production use.
+- **MySQL 8 verified in CI, not on this machine.** The `test-mysql` job (MySQL 8.0 service) passes the full suite in GitHub Actions (CI run #54). Local verification still runs on SQLite; run `DB_CONNECTION=mysql vendor/bin/pest` against a local MySQL 8 before first production use.
 - **No Docker Compose file.** Local setup is Composer + PHP + SQLite/MySQL as above.
 - **Interest is recognised in full at disbursement.** This keeps the receivable exactly equal to outstanding interest (see the reconciliation), but it is a simpler policy than monthly accrual. If monthly accrual is required, the disbursement posting and the OTR/interest reports would need to change together.
-- **OTR uses an approximation.** Repayment-to-instalment attribution is not stored, so a repayment counts as on time when its payment date is on or before the latest instalment due date for that loan in the period (documented in the services and in `docs/product-rules.md`).
 - **No file upload handling for KYC documents** beyond recording the document metadata and an optional stored file path; the upload itself is a form field the UI does not yet wire up.
 - **Demo login is `admin@mis.demo` / `password`.** Change or disable the demonstration users before any real deployment. The seeder refuses to run when `APP_ENV=production`.
