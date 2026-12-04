@@ -50,6 +50,15 @@ class RepaymentService
         User $user,
     ): Repayment {
         return DB::transaction(function () use ($sheet, $loan, $amount, $paymentDate, $collectedBy, $user) {
+            // Lock the loan row FIRST and re-read it: every balance
+            // read below (status, outstanding totals) must come from
+            // the freshly locked row. Without this, two concurrent
+            // repayments both read the same stale outstanding and
+            // both pass the over-payment check; on MySQL the lock
+            // serialises them, on SQLite the re-read still protects
+            // against a stale model passed in by the caller.
+            $loan = Loan::where('id', $loan->id)->lockForUpdate()->firstOrFail();
+
             if ($sheet->status === 'posted') {
                 throw ValidationException::withMessages([
                     'collection_sheet_id' => 'Repayments cannot be recorded on a posted collection sheet. Correct it with a reversal instead.',
@@ -216,16 +225,25 @@ class RepaymentService
             ]);
         }
 
-        if ($repayment->reversed_at !== null) {
-            throw new DomainException("Repayment {$repayment->receipt_no} has already been reversed.");
-        }
-
-        if ($repayment->reversal_of_id !== null) {
-            throw new DomainException('A reversal entry cannot itself be reversed.');
-        }
-
         return DB::transaction(function () use ($repayment, $user, $reason) {
-            $loan = $repayment->loan;
+            // Lock the repayment row first and re-check under the
+            // lock: two concurrent reversals of the same repayment
+            // must not both pass the already-reversed check.
+            $repayment = Repayment::where('id', $repayment->id)->lockForUpdate()->firstOrFail();
+
+            if ($repayment->reversed_at !== null) {
+                throw new DomainException("Repayment {$repayment->receipt_no} has already been reversed.");
+            }
+
+            if ($repayment->reversal_of_id !== null) {
+                throw new DomainException('A reversal entry cannot itself be reversed.');
+            }
+
+            // Lock the loan row and re-read it: finishReversal()
+            // restores the outstanding balances from this row, so
+            // they must be fresh, not the values on a stale model
+            // passed in by the caller.
+            $loan = Loan::where('id', $repayment->loan_id)->lockForUpdate()->firstOrFail();
 
             if ($loan->status === 'written_off') {
                 throw new DomainException('Repayments on a written-off loan cannot be reversed.');
