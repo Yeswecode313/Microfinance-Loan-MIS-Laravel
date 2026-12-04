@@ -1,5 +1,7 @@
 # Microfinance Loan Management / MIS System
 
+[![CI](https://github.com/Yeswecode313/microfinance-loan-mis-laravel/actions/workflows/ci.yml/badge.svg)](https://github.com/Yeswecode313/microfinance-loan-mis-laravel/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
 A loan management and Management Information System (MIS) for microfinance NGOs — designed around the way Bangladeshi MFIs actually work: branches, centres, members, loans, savings, collections, and MRA / PKSF-style reporting.
 
 **Status: working application.** Roadmap Phase 1 (MVP) and Phase 2 (core completeness) are built and verified, including the two associate modules — Branch MIS & Head-Office Reporting and Member, Group & Savings Management. See [BUILD_REPORT.md](BUILD_REPORT.md) for the verification evidence (test suite, seeded data, smoke check). MySQL 8 is the production target; the test suite has so far been verified on SQLite — run it against MySQL before first production use.
