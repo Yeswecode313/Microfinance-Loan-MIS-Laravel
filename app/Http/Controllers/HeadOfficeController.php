@@ -23,6 +23,8 @@ class HeadOfficeController extends Controller
 
     public function dashboard(Request $request): View
     {
+        $this->authorize('head-office.dashboard');
+
         $date = (string) ($request->input('date') ?? Carbon::today()->toDateString());
         $from = (string) ($request->input('from') ?? Carbon::now()->startOfMonth()->toDateString());
         $to = (string) ($request->input('to') ?? Carbon::now()->endOfMonth()->toDateString());
@@ -62,6 +64,8 @@ class HeadOfficeController extends Controller
 
     public function branchReport(Request $request, Branch $branch): View
     {
+        $this->authorize('head-office.branch-report', $branch);
+
         $period = (string) ($request->input('period') ?? Carbon::now()->format('Y-m'));
 
         return view('head-office.branch-report', [
@@ -76,6 +80,8 @@ class HeadOfficeController extends Controller
 
     public function consolidated(Request $request): View|Response|StreamedResponse
     {
+        $this->authorize('head-office.consolidated');
+
         $from = (string) ($request->input('from') ?? Carbon::now()->startOfMonth()->toDateString());
         $to = (string) ($request->input('to') ?? Carbon::now()->endOfMonth()->toDateString());
         $format = (string) ($request->input('format') ?? '');
