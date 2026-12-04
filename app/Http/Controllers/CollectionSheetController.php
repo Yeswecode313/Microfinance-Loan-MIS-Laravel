@@ -62,8 +62,23 @@ class CollectionSheetController extends Controller
     {
         $this->authorize('create', CollectionSheet::class);
 
+        // A branch-restricted user may only create sheets for centres
+        // of their own branch; the submitted centre_id is never
+        // trusted on its own.
         $data = $request->validate([
-            'centre_id' => ['required', 'integer', 'exists:centres,id'],
+            'centre_id' => ['required', 'integer', 'exists:centres,id', function (string $attribute, mixed $value, \Closure $fail) use ($request): void {
+                $restrictedId = BranchScope::restrictedBranchId($request->user());
+
+                if ($restrictedId === null) {
+                    return;
+                }
+
+                $branchId = Centre::query()->find($value)?->branch_id;
+
+                if ($branchId === null || (int) $branchId !== $restrictedId) {
+                    $fail('The selected centre is not in your branch.');
+                }
+            }],
             'collection_date' => ['required', 'date'],
             'prepared_by' => ['required', 'string', 'max:255'],
         ]);
