@@ -99,7 +99,7 @@ class ReportController extends Controller
         $ratio = $data['par30_ratio'] ?? $data['par30Ratio'] ?? $data['ratio'] ?? '0.00';
         $amount = $data['par30_amount'] ?? $data['atRiskOutstanding'] ?? '0.00';
 
-        return $this->respond($request, (array) $rows, ['loan_no' => 'Loan No', 'member' => 'Member', 'branch' => 'Branch', 'centre' => 'Centre', 'outstanding_total' => 'Outstanding', 'status' => 'Status'], 'par30', 'reports.par30', [
+        return $this->respond($request, (array) $rows, ['loan_no' => 'Loan No', 'member' => 'Member', 'branch' => 'Branch', 'centre' => 'Centre', 'overdue_days' => 'Overdue Days', 'outstanding_total' => 'Outstanding', 'status' => 'Status'], 'par30', 'reports.par30', [
             'rows' => $rows,
             'par30Ratio' => $ratio,
             'par30Amount' => $amount,
