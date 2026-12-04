@@ -4,12 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>@yield('title', 'Dashboard') | Microfinance Loan MIS</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <style>
-        .nav-link { @apply px-3 py-2 rounded-md text-sm font-medium text-white hover:bg-white hover:bg-opacity-10; }
-        .nav-link.active { @apply bg-white bg-opacity-20; }
-        h1, h2, h3 { color: #1e3a5f; }
-    </style>
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="bg-gray-100 min-h-screen flex flex-col">
     <header class="text-white shadow" style="background-color: #1e3a5f;">
