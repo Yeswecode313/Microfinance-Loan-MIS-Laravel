@@ -9,6 +9,7 @@ use App\Models\LoanProduct;
 use App\Models\LoanSchedule;
 use App\Models\Member;
 use App\Models\User;
+use App\Support\BranchScope;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +38,10 @@ class LoanService
      * copied as provisional values; approval re-freezes them from the
      * product, so a product edit between application and approval is
      * honoured.
+     *
+     * A branch-restricted user may only apply for members of their
+     * own branch; a foreign member is rejected even when the HTTP
+     * layer's FormRequest is bypassed (service calls, tests).
      */
     public function apply(array $data, User $user): Loan
     {
@@ -46,6 +51,14 @@ class LoanService
             if ($member === null) {
                 throw ValidationException::withMessages([
                     'member_id' => 'The selected member does not exist.',
+                ]);
+            }
+
+            $restrictedId = BranchScope::restrictedBranchId($user);
+
+            if ($restrictedId !== null && (int) ($member->centre?->branch_id ?? 0) !== $restrictedId) {
+                throw ValidationException::withMessages([
+                    'member_id' => 'The selected member is not in your branch.',
                 ]);
             }
 
