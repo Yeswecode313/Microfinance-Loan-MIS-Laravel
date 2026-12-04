@@ -22,6 +22,15 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
+        // Demonstration data must never be seeded into a production
+        // system: the demo users (admin@mis.demo / password) exist only
+        // for local evaluation. Refuse outright in production.
+        if (app()->environment('production')) {
+            $this->command->warn('Refusing to seed demonstration data in production.');
+
+            return;
+        }
+
         // Speed up the large demonstration seed on local SQLite only:
         // the seeder performs thousands of small writes through the
         // domain services, and per-commit fsync dominates the runtime.
