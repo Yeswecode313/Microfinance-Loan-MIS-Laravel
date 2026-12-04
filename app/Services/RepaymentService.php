@@ -18,9 +18,10 @@ use Illuminate\Validation\ValidationException;
  * Repayment collection and reversal.
  *
  * A repayment is split interest-first across the oldest unpaid
- * instalments. Schedule rows store only paid_amount, so the interest
- * already settled on a row is inferred as min(paid_amount,
- * interest_due) — valid because allocation is always interest-first.
+ * instalments. The split is stored in repayment_allocations — one row
+ * per instalment settled, with the principal / interest amounts — so
+ * a reversal can restore exactly the instalments the payment settled
+ * and OTR can be measured per instalment against its own due date.
  */
 class RepaymentService
 {
@@ -89,6 +90,7 @@ class RepaymentService
             $remaining = $amount;
             $interestPart = '0.00';
             $principalPart = '0.00';
+            $allocations = [];
 
             $schedules = $loan->schedules()
                 ->whereRaw('paid_amount < total_due')
@@ -130,6 +132,12 @@ class RepaymentService
                     : 'partial';
                 $row->save();
 
+                $allocations[] = [
+                    'loan_schedule_id' => $row->id,
+                    'principal_amount' => $principalAlloc,
+                    'interest_amount' => $interestAlloc,
+                ];
+
                 $interestPart = bcadd($interestPart, $interestAlloc, 2);
                 $principalPart = bcadd($principalPart, $principalAlloc, 2);
                 $remaining = bcsub($remaining, $applied, 2);
@@ -153,6 +161,11 @@ class RepaymentService
                 'collected_by' => $collectedBy,
                 'receipt_no' => $receiptNo,
             ]);
+
+            // Store the instalment split in the same transaction, so
+            // a reversal and the OTR reports can read back exactly
+            // which instalments this repayment settled.
+            $repayment->allocations()->createMany($allocations);
 
             $txnRef = 'REP-'.$receiptNo;
 
@@ -237,68 +250,140 @@ class RepaymentService
                 'reversal_reason' => trim($reason),
             ]);
 
-            // Unwind the original allocation, newest instalment first,
-            // so the same rows the payment settled are restored.
-            $remainingRestore = (string) $repayment->amount;
+            // Restore exactly the instalments this repayment settled,
+            // from its stored allocation rows — never a guess. A later
+            // repayment's instalments are left untouched, so reversing
+            // an older repayment after a newer one restores the right
+            // rows.
+            $allocations = $repayment->allocations()->get();
+
+            if ($allocations->isEmpty()) {
+                // Legacy fallback: repayments recorded before
+                // allocations were stored have no rows to restore
+                // from; unwind newest instalment first as before.
+                $this->unwindWithoutAllocations($loan, (string) $repayment->amount);
+
+                return $this->finishReversal($repayment, $reversal, $loan, $user, $reason);
+            }
 
             $rows = $loan->schedules()
-                ->where('paid_amount', '>', 0)
-                ->orderByDesc('due_date')
-                ->orderByDesc('installment_no')
+                ->whereIn('id', $allocations->pluck('loan_schedule_id')->unique())
                 ->lockForUpdate()
-                ->get();
+                ->get()
+                ->keyBy('id');
 
-            foreach ($rows as $row) {
-                if (bccomp($remainingRestore, '0', 2) <= 0) {
-                    break;
+            foreach ($allocations as $allocation) {
+                $row = $rows->get($allocation->loan_schedule_id);
+
+                if ($row === null) {
+                    continue;
                 }
 
-                $reduce = bccomp((string) $row->paid_amount, $remainingRestore, 2) >= 0
-                    ? $remainingRestore
-                    : (string) $row->paid_amount;
+                $restore = bcadd(
+                    (string) $allocation->principal_amount,
+                    (string) $allocation->interest_amount,
+                    2
+                );
 
-                $row->paid_amount = bcsub((string) $row->paid_amount, $reduce, 2);
+                $row->paid_amount = bcsub((string) $row->paid_amount, $restore, 2);
+
+                // Stored allocations always sum to at most what the
+                // row was paid; clamp only guards corrupt legacy data.
+                if (bccomp((string) $row->paid_amount, '0', 2) < 0) {
+                    $row->paid_amount = '0.00';
+                }
+
                 $row->status = bccomp((string) $row->paid_amount, '0', 2) <= 0
                     ? 'pending'
                     : (bccomp((string) $row->paid_amount, (string) $row->total_due, 2) >= 0
                         ? 'paid'
                         : 'partial');
                 $row->save();
-
-                $remainingRestore = bcsub($remainingRestore, $reduce, 2);
             }
 
-            $loan->outstanding_principal = bcadd((string) $loan->outstanding_principal, (string) $repayment->principal_part, 2);
-            $loan->outstanding_interest = bcadd((string) $loan->outstanding_interest, (string) $repayment->interest_part, 2);
-
-            if ($loan->status === 'closed') {
-                // A reversed payment reopens a loan that had been paid off.
-                $loan->status = 'active';
-            }
-
-            $loan->save();
-
-            $entries = LedgerEntry::query()
-                ->where('repayment_id', $repayment->id)
-                ->get();
-
-            foreach ($entries as $entry) {
-                // Reversing rows are linked to the reversal repayment
-                // at creation time; ledger rows are never updated.
-                $this->ledger->reverse($entry, $reason, [
-                    'loan_id' => $loan->id,
-                    'repayment_id' => $reversal->id,
-                ]);
-            }
-
-            $repayment->reversed_at = Carbon::now();
-            $repayment->reversal_reason = trim($reason);
-            $repayment->save();
-
-            $this->audit->log($user, 'repayment.reversed', $repayment, null, $repayment->fresh()->toArray());
-            $this->loans->refreshArrears();
-
-            return $reversal;
+            return $this->finishReversal($repayment, $reversal, $loan, $user, $reason);
         });
+    }
+
+    /**
+     * Shared tail of reverse(): restore the loan outstanding balances
+     * and reopen a closed loan, post reversing ledger rows, mark the
+     * original repayment reversed and audit the reversal.
+     */
+    private function finishReversal(
+        Repayment $repayment,
+        Repayment $reversal,
+        Loan $loan,
+        User $user,
+        string $reason,
+    ): Repayment {
+        $loan->outstanding_principal = bcadd((string) $loan->outstanding_principal, (string) $repayment->principal_part, 2);
+        $loan->outstanding_interest = bcadd((string) $loan->outstanding_interest, (string) $repayment->interest_part, 2);
+
+        if ($loan->status === 'closed') {
+            // A reversed payment reopens a loan that had been paid off.
+            $loan->status = 'active';
+        }
+
+        $loan->save();
+
+        $entries = LedgerEntry::query()
+            ->where('repayment_id', $repayment->id)
+            ->get();
+
+        foreach ($entries as $entry) {
+            // Reversing rows are linked to the reversal repayment
+            // at creation time; ledger rows are never updated.
+            $this->ledger->reverse($entry, $reason, [
+                'loan_id' => $loan->id,
+                'repayment_id' => $reversal->id,
+            ]);
+        }
+
+        $repayment->reversed_at = Carbon::now();
+        $repayment->reversal_reason = trim($reason);
+        $repayment->save();
+
+        $this->audit->log($user, 'repayment.reversed', $repayment, null, $repayment->fresh()->toArray());
+        $this->loans->refreshArrears();
+
+        return $reversal;
+    }
+
+    /**
+     * Legacy unwind for repayments recorded before allocations were
+     * stored: subtract from the newest paid instalments first. Only
+     * used when a repayment has no allocation rows.
+     */
+    private function unwindWithoutAllocations(Loan $loan, string $amount): void
+    {
+        $remainingRestore = $amount;
+
+        $rows = $loan->schedules()
+            ->where('paid_amount', '>', 0)
+            ->orderByDesc('due_date')
+            ->orderByDesc('installment_no')
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($rows as $row) {
+            if (bccomp($remainingRestore, '0', 2) <= 0) {
+                break;
+            }
+
+            $reduce = bccomp((string) $row->paid_amount, $remainingRestore, 2) >= 0
+                ? $remainingRestore
+                : (string) $row->paid_amount;
+
+            $row->paid_amount = bcsub((string) $row->paid_amount, $reduce, 2);
+            $row->status = bccomp((string) $row->paid_amount, '0', 2) <= 0
+                ? 'pending'
+                : (bccomp((string) $row->paid_amount, (string) $row->total_due, 2) >= 0
+                    ? 'paid'
+                    : 'partial');
+            $row->save();
+
+            $remainingRestore = bcsub($remainingRestore, $reduce, 2);
+        }
     }
 }
