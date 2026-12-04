@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Models\Branch;
 use App\Models\Centre;
 use App\Services\ReportService;
+use App\Support\BranchScope;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -18,6 +19,46 @@ class ReportController extends Controller
     public function __construct(
         protected ReportService $reports,
     ) {
+    }
+
+    /**
+     * The branch a report is scoped to for this request.
+     *
+     * A branch-restricted user (field officer) may only see their own
+     * branch: an explicit ?branch_id for another branch is rejected
+     * with 403, and with no parameter the report is clamped to their
+     * own branch. Unrestricted users may pass any branch, or none
+     * (all branches).
+     */
+    protected function scopedBranch(Request $request): ?Branch
+    {
+        $restrictedId = BranchScope::restrictedBranchId($request->user());
+
+        if ($restrictedId !== null) {
+            if ($request->filled('branch_id') && (int) $request->input('branch_id') !== $restrictedId) {
+                abort(403, 'You may only view reports for your own branch.');
+            }
+
+            return Branch::query()->find($restrictedId);
+        }
+
+        return $request->filled('branch_id')
+            ? Branch::query()->find((int) $request->input('branch_id'))
+            : null;
+    }
+
+    /**
+     * Reject a centre filter that belongs to a branch the user may
+     * not see (a branch-restricted user asking for another branch's
+     * centre).
+     */
+    protected function assertCentreVisible(Request $request, ?Centre $centre): void
+    {
+        $restrictedId = BranchScope::restrictedBranchId($request->user());
+
+        if ($restrictedId !== null && $centre !== null && (int) $centre->branch_id !== $restrictedId) {
+            abort(403, 'You may only view reports for your own branch.');
+        }
     }
 
     public function index(): View
@@ -35,8 +76,9 @@ class ReportController extends Controller
 
     public function outstanding(Request $request): View|Response|StreamedResponse
     {
-        $branch = $request->filled('branch_id') ? Branch::query()->find((int) $request->input('branch_id')) : null;
+        $branch = $this->scopedBranch($request);
         $centre = $request->filled('centre_id') ? Centre::query()->find((int) $request->input('centre_id')) : null;
+        $this->assertCentreVisible($request, $centre);
 
         $data = $this->reports->outstanding($branch, $centre);
         $rows = $data['rows'] ?? $data;
@@ -52,7 +94,7 @@ class ReportController extends Controller
 
     public function par30(Request $request): View|Response|StreamedResponse
     {
-        $data = $this->reports->par30();
+        $data = $this->reports->par30($this->scopedBranch($request));
         $rows = $data['rows'] ?? $data;
         $ratio = $data['par30_ratio'] ?? $data['par30Ratio'] ?? $data['ratio'] ?? '0.00';
         $amount = $data['par30_amount'] ?? $data['atRiskOutstanding'] ?? '0.00';
@@ -69,7 +111,7 @@ class ReportController extends Controller
     {
         [$from, $to] = $this->period($request);
 
-        $data = $this->reports->otr($from, $to);
+        $data = $this->reports->otr($from, $to, $this->scopedBranch($request));
         // OTR is a single summary figure for the period, not a row list:
         // present it as one row so the table and the exports agree.
         $rows = [[
@@ -96,7 +138,7 @@ class ReportController extends Controller
     {
         [$from, $to] = $this->period($request);
 
-        $data = $this->reports->disbursements($from, $to);
+        $data = $this->reports->disbursements($from, $to, $this->scopedBranch($request));
         $rows = $data['rows'] ?? $data;
 
         return $this->respond($request, (array) $rows, ['loan_no' => 'Loan No', 'member' => 'Member', 'branch' => 'Branch', 'disbursement_date' => 'Disbursement Date', 'principal' => 'Principal', 'status' => 'Status'], 'disbursements', 'reports.disbursements', [
@@ -110,7 +152,7 @@ class ReportController extends Controller
     {
         [$from, $to] = $this->period($request);
 
-        $data = $this->reports->collections($from, $to);
+        $data = $this->reports->collections($from, $to, $this->scopedBranch($request));
         $rows = $data['rows'] ?? $data;
 
         return $this->respond($request, (array) $rows, ['receipt_no' => 'Receipt No', 'loan_no' => 'Loan No', 'member' => 'Member', 'branch' => 'Branch', 'payment_date' => 'Payment Date', 'amount' => 'Amount', 'principal_part' => 'Principal Part', 'interest_part' => 'Interest Part', 'collected_by' => 'Collected By'], 'collections', 'reports.collections', [
