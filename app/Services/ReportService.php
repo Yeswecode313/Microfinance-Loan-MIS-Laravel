@@ -119,6 +119,16 @@ class ReportService
             ->distinct()
             ->pluck('loan_id');
 
+        // Oldest unpaid instalment per at-risk loan, for the report's
+        // "overdue days" column (days since the earliest missed due date).
+        $oldestDue = LoanSchedule::query()
+            ->whereIn('loan_id', $atRiskLoanIds)
+            ->whereDate('due_date', '<=', $cutoff)
+            ->whereRaw('paid_amount < total_due')
+            ->selectRaw('loan_id, MIN(due_date) as oldest_due')
+            ->groupBy('loan_id')
+            ->pluck('oldest_due', 'loan_id');
+
         $loans = Loan::query()
             ->whereIn('id', $atRiskLoanIds)
             ->whereIn('status', ['active', 'arrears'])
@@ -145,7 +155,11 @@ class ReportService
                 'member' => $loan->member?->full_name ?? '',
                 'branch' => $loan->member?->centre?->branch?->name ?? '',
                 'centre' => $loan->member?->centre?->name ?? '',
+                'overdue_days' => $oldestDue->has($loan->id)
+                    ? Carbon::parse($oldestDue[$loan->id])->diffInDays(Carbon::today())
+                    : 0,
                 'outstanding_total' => $outstandingTotal,
+                'outstanding' => $outstandingTotal,
                 'status' => $loan->status,
             ];
 
