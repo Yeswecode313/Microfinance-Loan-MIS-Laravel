@@ -1,52 +1,80 @@
 # Microfinance Loan Management / MIS System
 
-> 🚧 **WORK IN PROGRESS — SKELETON ONLY**
->
-> This repository is an early skeleton. The application is **not finished and not runnable yet** — no working loan flow exists in this commit. The README, data model, product rules and roadmap below describe what is being built. Nothing here should be read as a completed product.
-
 A loan management and Management Information System (MIS) for microfinance NGOs — designed around the way Bangladeshi MFIs actually work: branches, centres, members, loans, savings, collections, and MRA / PKSF-style reporting.
 
-## 🎯 Vision
+**Status: working application.** Roadmap Phase 1 (MVP) and Phase 2 (core completeness) are built and verified, including the two associate modules — Branch MIS & Head-Office Reporting and Member, Group & Savings Management. See [BUILD_REPORT.md](BUILD_REPORT.md) for the verification evidence (test suite, seeded data, smoke check).
 
-Give a small or mid-size NGO a single, auditable system of record for its microfinance operation:
+## What it does
 
-- **Members & KYC** — member registration with KYC details, one member across centres
-- **Loan products** — configurable products, flat-rate and declining-balance interest
-- **Loan lifecycle** — application → approval → disbursement → repayment schedule → collections → arrears → closure
-- **Savings / DPS** — member savings accounts and deposit pension schemes
-- **Collections** — field collection with printable collection sheets
-- **Double-entry ledger** — every financial event posts balanced ledger entries
-- **Reports** — Portfolio at Risk (PAR>30), On-Time Recovery (OTR), outstanding, disbursement and collection reports, exportable to CSV / Excel / PDF
-- **Admin, RBAC & audit log** — role-based access control and a full audit trail of who did what
+- **Members & KYC** — member admission with KYC details and documents, groups (samity) and centres, one searchable member profile linking savings, loans and repayment history
+- **Loan products** — configurable products, flat-rate and declining-balance interest; product rules are versioned, so editing a product never rewrites an already-disbursed loan's schedule
+- **Loan lifecycle** — application → approval → disbursement → active → arrears (set automatically when an instalment is overdue, never by hand) → closed; write-off by admin only, with a reason in the audit log
+- **Savings / DPS** — member savings accounts and deposit pension schemes; balances never go negative
+- **Collections** — collection sheets per centre per date (draft → final → posted); once posted, corrections go through reversal entries; receipt numbers sequential per branch
+- **Double-entry ledger** — every financial event posts balanced debit/credit entries in the same database transaction; the ledger is append-only
+- **Reports** — Portfolio at Risk (PAR>30), On-Time Recovery (OTR), outstanding, disbursement and collection reports, exportable to CSV, Excel and PDF
+- **Branch MIS & head-office reporting** — daily and monthly branch consolidation, target vs achievement, field-officer performance, consolidated reports for management review — see [docs/branch-mis.md](docs/branch-mis.md)
+- **Member, Group & Savings Management** — admission, samity/centre management, savings ledger, KYC records, searchable member profile — see [docs/member-savings.md](docs/member-savings.md)
+- **Admin, RBAC & audit log** — roles admin, branch manager, field officer, auditor, viewer; a field officer sees only their own branch; every create/update/delete/approval writes an audit log row
 
-## 🛠️ Tech Stack
+## Tech stack
 
 - **PHP 8.3** + **Laravel 12**
-- **MySQL 8** (or MariaDB)
-- **Blade + Tailwind CSS**
-- **Eloquent ORM** — migrations and seeders for everything
-- **Pest / PHPUnit** — tests for schedule, interest and arrears math
-- **Docker Compose** — one-command local environment
-- **GitHub Actions** — CI on every push
+- **SQLite** for local development and verification; **MySQL 8** is the production target (set `DB_CONNECTION=mysql` in `.env` — see below)
+- **Blade + Tailwind CSS** (Tailwind via CDN, no Vite build step)
+- **Eloquent ORM** — 21 migrations, 12 seeders, 11 factories
+- **Pest / PHPUnit** — 61 tests, all passing (schedule, interest and arrears math; ledger balance; RBAC; reports; branch consolidation; member profile)
+- **GitHub Actions** — CI on every push (PHP 8.3, Composer install, Pest)
 
-## 🗺️ Data Model
+## Getting started
 
-See [docs/er-diagram.md](docs/er-diagram.md) for the entity-relationship diagram (Mermaid) and the table list.
+```bash
+composer install
+cp .env.example .env
+php artisan key:generate
+php artisan migrate --seed
+php artisan serve
+```
 
-## 📋 Product Rules
+Open http://127.0.0.1:8000 and sign in with the demonstration account:
 
-See [docs/product-rules.md](docs/product-rules.md) — loan products, lifecycle states, interest methods, savings rules, ledger rules, reporting definitions.
+- **Email:** `admin@mis.demo`
+- **Password:** `password`
 
-## 🗓️ Roadmap
+The seeder creates 3 branches, 11 centres, 28 groups, 400 members, 600 loans, 500 savings accounts and 12 months of collections, plus 9 demonstration users (one per role). Daily arrears refresh runs via `php artisan loans:refresh-arrears` (scheduled daily).
 
-See [docs/roadmap.md](docs/roadmap.md) — phased plan from skeleton → MVP → full system.
+### Production database (MySQL 8)
 
-## 🧪 Demo Data
+Set in `.env`:
 
-- All demo data is **clearly fake** — synthetic names, NIDs and phone numbers, labelled as demo data.
-- Never use real member data in this repository.
-- Seed plan: 3 branches, 10–12 centres, 300–500 members, 500–800 loans, 12 months of collections.
+```
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=mis
+DB_USERNAME=mis
+DB_PASSWORD=...
+```
 
-## 📄 License
+Then run `php artisan migrate --seed`. Money is stored as `DECIMAL(15,2)` and computed with bcmath (scale 2), never floats; the same migrations run on MySQL 8. Note: the MySQL path has not been exercised on this machine (verification used SQLite) — run the test suite against MySQL before first production use.
+
+### Note for this development VM
+
+The VM restores wipe system-installed packages (PHP, Composer) while the home directory survives. If `php` is missing after a restart, reinstall PHP 8.3 with extensions (cli, common, mbstring, xml, curl, zip, sqlite3, intl, bcmath, gd) and Composer 2.x, then `composer install` is not needed again — `vendor/` survives. The full reinstall steps are in [BUILD_REPORT.md](BUILD_REPORT.md).
+
+## Documentation
+
+- [docs/er-diagram.md](docs/er-diagram.md) — entity-relationship diagram (Mermaid) and table list
+- [docs/product-rules.md](docs/product-rules.md) — loan products, lifecycle states, interest methods, savings rules, ledger posting rules, reporting definitions
+- [docs/roadmap.md](docs/roadmap.md) — phased plan
+- [docs/branch-mis.md](docs/branch-mis.md) — Branch MIS & Head-Office Reporting System
+- [docs/member-savings.md](docs/member-savings.md) — Member, Group & Savings Management System
+- [BUILD_REPORT.md](BUILD_REPORT.md) — what was built, verification results, how to run it, known limitations
+
+## Sample data
+
+All seeded data is a synthetic **sample dataset for demonstration and evaluation** — generated names, NIDs and phone numbers, clearly labelled as sample data in the seeders. Never use real member data in this repository.
+
+## License
 
 MIT — see `LICENSE` when added.
