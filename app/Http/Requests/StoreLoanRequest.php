@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Requests;
 
 use App\Models\LoanProduct;
+use App\Models\Member;
+use App\Support\BranchScope;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreLoanRequest extends FormRequest
@@ -20,7 +22,28 @@ class StoreLoanRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'member_id' => ['required', 'integer', 'exists:members,id'],
+            // A branch-restricted user may only apply for loans for
+            // members of their own branch; the submitted member_id
+            // is never trusted on its own.
+            'member_id' => ['required', 'integer', 'exists:members,id', function (string $attribute, mixed $value, \Closure $fail): void {
+                $user = $this->user();
+
+                if ($user === null) {
+                    return;
+                }
+
+                $restrictedId = BranchScope::restrictedBranchId($user);
+
+                if ($restrictedId === null) {
+                    return;
+                }
+
+                $branchId = Member::query()->find($value)?->centre?->branch_id;
+
+                if ($branchId === null || (int) $branchId !== $restrictedId) {
+                    $fail('The selected member is not in your branch.');
+                }
+            }],
             'product_id' => ['required', 'integer', 'exists:loan_products,id'],
             'principal' => [
                 'required', 'numeric', 'min:0.01',
